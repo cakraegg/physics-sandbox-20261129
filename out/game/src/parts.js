@@ -90,7 +90,11 @@ export function createParts(engine) {
     return base('beam', mat, pts, cons, { x1, y1, x2, y2, len, angle });
   }
 
-  /** A solid block: a square that stacks and crushes. */
+  /** A solid block: a square that stacks and crushes. Its corners weld to
+   * whatever they land on: without the weld, stacked blocks rest 13 px
+   * apart on their collision skins and the tower falls apart at rest.
+   * (10 solver passes + the speed cap keep welded stacks calm; see the
+   * loop note in config.js.) */
   function block(x, y, mat) {
     const half = BLOCK.size / 2;
     const pts = corners(engine, x, y, half, half, 0, INV_MASS[mat], 6, true, owners);
@@ -141,7 +145,8 @@ export function createParts(engine) {
     return base('rope', MAT_ROPE, pts, cons, { x1, y1, x2, y2 });
   }
 
-  /** A TNT barrel: a red square that detonates on a hard hit or a click. */
+  /** A TNT barrel: a red square that detonates on a hard hit or a click.
+   * Its corners weld like a block's, for the same stacking reason. */
   function barrel(x, y) {
     const half = BARREL.size / 2;
     const pts = corners(engine, x, y, half, half, 0, INV_MASS[MAT_TNT], 6, true, owners);

@@ -19,7 +19,9 @@ function bridgeDeck(world, mat) {
   // one welded span. No strut touches the ground — a strut whose foot
   // rests on the lip closes a triangle with the deck and the ground, and
   // the ground push fights the solver until the truss launches itself.
-  world.freeBeam(440, 600, 590, 566, mat);
+  // The first beam starts at 594, not 600: its end particle would
+  // otherwise start inside the ground and kick the deck on step one.
+  world.freeBeam(440, 594, 590, 566, mat);
   world.freeBeam(590, 566, 700, 566, mat);
   world.freeBeam(700, 566, 810, 588, mat);
 }
@@ -33,7 +35,10 @@ export function stageShot(name, world) {
     world.setMode(MODE_BRIDGE);
     world.state.tool = TOOL_WOOD;
     // One beam resting on the land, its far tip at the lip: most of its
-    // length is ashore, so it cannot tip into the gap on its own.
+    // length is ashore, so it cannot tip into the gap on its own. (A
+    // second beam welded past the lip was tried: the pair seesaws off
+    // the lip within a second, so the drag preview carries the intent
+    // instead of a second plank.)
     world.freeBeam(380, 590, 500, 566, MAT_WOOD);
     world.freePlace(TOOL_BALL, 250, 584);
     world.freePlace(TOOL_BALL, 300, 584);
@@ -64,14 +69,12 @@ export function stageShot(name, world) {
       world.step();
       if (world.state.challengeDone) break;
     }
-    // The run is staged, not left to chance: the deck holds, the cart is
-    // across, and the panel is the game's own complete screen. The award
-    // float is cleared so it does not print through the panel.
-    world.state.stars.bridge = 3;
-    world.state.challengeDone = true;
-    world.state.scrap += 150;
-    world.state.floats.length = 0;
-    return { screen: SCREEN_OVER, best: 3, ui: {} };
+    // The frame is the play screen the moment the cart arrives, not the
+    // complete panel: the panel used to hide the bridge and the cart
+    // behind its own overlay, so the result it announced was invisible.
+    // The award float is still fresh, so "BRIDGE HELD! ★" reads over
+    // the cart at the goal.
+    return { screen: SCREEN_PLAY, best: 3, ui: {} };
   }
 
   // start (and any other name): the title over a settled, lived-in yard.

@@ -12,8 +12,11 @@ export const STEP = 1 / 60;
 export const GRAVITY = 1500;
 export const DRAG = 0.999;
 
-/** Constraint solver passes per step; more passes = stiffer, calmer stacks. */
-export const SOLVER_PASSES = 4;
+/** Constraint solver passes per step; more passes = stiffer, calmer stacks.
+ * 10, not 4: welded closed loops (a truss tower, a stacked block tower)
+ * fight the one-sided ground push, and with too few passes the residual
+ * correction feeds back as energy until the structure launches itself. */
+export const SOLVER_PASSES = 10;
 
 /** The chasm the bridge challenge must span, and the two plateaus beside it. */
 export const GAP = { x1: 500, x2: 780 };
@@ -36,6 +39,12 @@ export const BLOCK = { size: 46 };
 export const BALL = { radius: 16 };
 export const WHEEL = { radius: 26 };
 export const BARREL = { size: 38 };
+
+/** Fastest speed any particle may carry, px/s. A safety valve, not a
+ * brake: a fall from the top of the field peaks just under it, a blast
+ * kick and a running wrecking ball stay well under it, but a solver
+ * feedback loop cannot run away to 10.000 px/s and launch the yard. */
+export const MAX_SPEED = 1500;
 
 /** How far a beam may stretch past its rest length before it snaps, per material. */
 export const BREAK = { wood: 0.22, steel: 0.4, stone: 0.16, rope: 0.6 };

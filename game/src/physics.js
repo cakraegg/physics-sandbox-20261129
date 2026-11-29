@@ -9,7 +9,7 @@
 // without velocity bookkeeping: a particle's velocity is where it was last
 // step. Deterministic: same seed, same steps, same scene, every time.
 
-import { DRAG, FIELD, GAP, GRAVITY, SOLVER_PASSES, STEP } from './config.js';
+import { DRAG, FIELD, GAP, GRAVITY, MAX_SPEED, SOLVER_PASSES, STEP } from './config.js';
 
 export const EVENT_BREAK = 1;
 export const EVENT_HARD_HIT = 2;
@@ -56,10 +56,19 @@ export function createEngine() {
 
   function integrate() {
     const g = GRAVITY * STEP * STEP;
+    const maxStep = MAX_SPEED * STEP;
     for (const p of particles) {
       if (p.dead || p.pinned) continue;
-      const vx = (p.x - p.ox) * DRAG;
-      const vy = (p.y - p.oy) * DRAG;
+      let vx = (p.x - p.ox) * DRAG;
+      let vy = (p.y - p.oy) * DRAG;
+      // Safety valve: a feedback loop (welded loop vs ground) can feed a
+      // particle more speed every step; cap the step displacement so the
+      // worst case is a hard jitter, never a launch off the top of the sky.
+      const sp = Math.hypot(vx, vy);
+      if (sp > maxStep) {
+        vx *= maxStep / sp;
+        vy *= maxStep / sp;
+      }
       p.ox = p.x;
       p.oy = p.y;
       p.x += vx;
@@ -122,12 +131,16 @@ export function createEngine() {
           // Ground: flat top at y1, solid below it.
           if (p.x < s.x1 - p.r || p.x > s.x2 + p.r) continue;
           const pen = p.y + p.r - s.y1;
-          if (pen <= 0) continue;
-          p.y -= pen;
+          // Friction engages for anything touching the ground, not only
+          // for a particle already sinking into it: a stack resting
+          // exactly at pen = 0 used to keep whatever sideways nudge it
+          // had picked up, sliding forever, because this branch never ran.
+          if (pen <= -0.5) continue;
+          if (pen > 0) p.y -= pen;
           const vn = vy;
+          p.ox = p.x - vx * 0.99;
           if (vn > 0) {
             p.oy = p.y - (-vn * 0.32);
-            p.ox = p.x - vx * 0.99;
             if (vn > 260 * STEP) events.hits.push({ x: p.x, y: p.y, hard: vn > 520 * STEP });
           }
         } else {
@@ -196,7 +209,11 @@ export function createEngine() {
         const min = p.r + c.radius;
         const d = Math.hypot(px, py);
         if (d >= min || d === 0) continue;
-        const push = (min - d) / d;
+        // The correction is capped: (min-d)/d explodes as d approaches 0,
+        // so a particle landing exactly on an edge used to be teleported
+        // 12 px in one step (750 px/s), and the kick rattled every stack
+        // built on it. Ease out over a few steps instead.
+        const push = Math.min((min - d) / d, 5 / d);
         const vx = p.x - p.ox;
         const vy = p.y - p.oy;
         p.x += px * push;
@@ -208,6 +225,19 @@ export function createEngine() {
           const bounce = -vn * 0.25;
           p.ox = p.x - (vx - nx * (vn + bounce)) * 0.995;
           p.oy = p.y - (vy - ny * (vn + bounce)) * 0.995;
+        }
+        // Resting friction on the contact: a stack resting on another
+        // stack keeps a sideways nudge forever without it, because a
+        // capsule contact preserves tangential velocity almost exactly.
+        // Gentle (0.95) so a cart still rolls freely on a beam deck.
+        {
+          const tvx = p.x - p.ox;
+          const tvy = p.y - p.oy;
+          const tvn = tvx * nx + tvy * ny;
+          const tx = tvx - nx * tvn;
+          const ty = tvy - ny * tvn;
+          p.ox = p.x - (nx * tvn + tx * 0.95);
+          p.oy = p.y - (ny * tvn + ty * 0.95);
         }
       }
     }
@@ -222,6 +252,24 @@ export function createEngine() {
     collideSegments();
     collideConstraints();
     collideParticles();
+    // The safety valve, applied to the finished step: collisions and the
+    // solver move particles after integrate() already capped them, so a
+    // feedback loop can still hand a particle a wild speed here. Clamp
+    // the step displacement itself by moving where it was, never where it
+    // is, so the cap is a speed limit and not a teleport.
+    {
+      const maxStep = MAX_SPEED * STEP;
+      for (const p of particles) {
+        if (p.dead || p.pinned) continue;
+        const vx = p.x - p.ox;
+        const vy = p.y - p.oy;
+        const sp = Math.hypot(vx, vy);
+        if (sp > maxStep) {
+          p.ox = p.x - vx * (maxStep / sp);
+          p.oy = p.y - vy * (maxStep / sp);
+        }
+      }
+    }
     // Anything that fell in the pit is gone: without a floor there it
     // would fall forever, gathering speed and tunnelling through the world.
     for (const p of particles) {

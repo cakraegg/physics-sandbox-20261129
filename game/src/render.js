@@ -45,11 +45,14 @@ export const ACTIONS = [
 ];
 
 function toolRect(i) {
-  return { x: 16 + i * 92, y: TOOLBAR.y + 8, w: 84, h: 48 };
+  return { x: 16 + i * 84, y: TOOLBAR.y + 8, w: 76, h: 48 };
 }
 
 function actionRect(i) {
-  return { x: 16 + TOOLS.length * 92 + 16 + i * 108, y: TOOLBAR.y + 8, w: 100, h: 48 };
+  // 10 tools at 84 px + 12 px gap + 4 actions at 100 px ends at 1264:
+  // everything fits inside 1280, so the last action ("Bersih") is a
+  // button the player can actually reach, not a sliver off the edge.
+  return { x: 868 + i * 100, y: TOOLBAR.y + 8, w: 96, h: 48 };
 }
 
 function modeRect(i) {
@@ -366,6 +369,13 @@ export function createRenderer(canvas) {
     for (const f of state.floats) {
       const t = 1 - f.age / f.life;
       context.globalAlpha = t;
+      // A dark outline first: gold text on a bright sky is unreadable
+      // without it.
+      context.strokeStyle = 'rgba(20,16,8,0.65)';
+      context.lineWidth = 5;
+      context.font = `bold 34px ${FONT}`;
+      context.textAlign = 'center';
+      context.strokeText(f.text, f.x, f.y);
       text(f.text, f.x, f.y, 34, f.color, 'center');
       context.globalAlpha = 1;
     }
@@ -409,7 +419,16 @@ export function createRenderer(canvas) {
   function drawDragPreview(ui) {
     if (!ui.dragStart || !ui.dragNow) return;
     const { x: x1, y: x1y } = ui.dragStart;
-    const { x: x2, y: y2 } = ui.dragNow;
+    let x2 = ui.dragNow.x;
+    let y2 = ui.dragNow.y;
+    // The preview shows what will actually be placed: clamp it to the
+    // same 320 px beam limit placeBeam enforces.
+    const rawLen = Math.hypot(x2 - x1, y2 - x1y);
+    if (rawLen > 320) {
+      const s = 320 / rawLen;
+      x2 = x1 + (x2 - x1) * s;
+      y2 = x1y + (y2 - x1y) * s;
+    }
     const len = Math.hypot(x2 - x1, y2 - x1y);
     context.strokeStyle = PALETTE.gold;
     context.setLineDash([10, 7]);
@@ -494,7 +513,7 @@ export function createRenderer(canvas) {
       context.fillStyle = dim ? '#ffffff08' : '#ffffff1e';
       roundRect(r.x, r.y, r.w, r.h, 9);
       context.fill();
-      text(a.label, r.x + r.w / 2, r.y + 30, 15, dim ? PALETTE.muted : PALETTE.text, 'center');
+      text(a.label, r.x + r.w / 2, r.y + 30, 14, dim ? PALETTE.muted : PALETTE.text, 'center');
     }
     if (ui.hover) {
       text(ui.hover, ui.hoverX || 640, TOOLBAR.y - 12, 14, '#ffffff', 'center');

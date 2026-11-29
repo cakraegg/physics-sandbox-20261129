@@ -86,8 +86,8 @@ function runShot(name) {
 }
 
 function runGame() {
-  const input = createInput(canvas, world);
   let screen = SCREEN_TITLE;
+  const input = createInput(canvas, world, () => screen);
   let best = readBest();
   let accumulator = 0;
   let last = performance.now();

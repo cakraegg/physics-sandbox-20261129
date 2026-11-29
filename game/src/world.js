@@ -9,7 +9,7 @@
 // tower (reach the flag line and hold it), demo (knock the tower down with
 // three wrecking balls). Each challenge pays scrap per star earned.
 
-import { BALL, BARREL, BLAST, CART, DEMO, FIELD, GAP, SCRAP, STEP, TOWER } from './config.js';
+import { BALL, BARREL, BEAM, BLAST, CART, DEMO, FIELD, GAP, SCRAP, STEP, TOWER } from './config.js';
 import { createEngine, EVENT_BREAK, EVENT_EXPLODE, EVENT_HARD_HIT } from './physics.js';
 import { createParts, MAT_BALL, MAT_ROPE, MAT_STEEL, MAT_STONE, MAT_TNT, MAT_WHEEL, MAT_WOOD } from './parts.js';
 
@@ -55,6 +55,7 @@ export function createWorld(random) {
     floats: [],
     cart: null,
     cartReleased: false,
+    cartStall: 0,
     demoBalls: DEMO.balls,
     demoTower: [],
     towerHold: 0,
@@ -98,14 +99,50 @@ export function createWorld(random) {
   }
 
   function placeBeam(x1, y1, x2, y2, mat) {
-    const len = Math.hypot(x2 - x1, y2 - y1);
+    let len = Math.hypot(x2 - x1, y2 - y1);
     if (len < 40) return null;
+    // BEAM.maxLength is a real limit, not a suggestion: a 1200 px beam for
+    // 10 scrap would span the gap in one drag and break the scrap economy.
+    if (len > BEAM.maxLength) {
+      const s = BEAM.maxLength / len;
+      x2 = x1 + (x2 - x1) * s;
+      y2 = y1 + (y2 - y1) * s;
+      len = BEAM.maxLength;
+    }
     if (!pay(COST[mat])) return null;
     const part = parts.beam(x1, y1, x2, y2, mat);
     state.parts.push(part);
     state.built += 1;
+    // Build-phase freeze (bridge mode only): a beam is nailed where the
+    // player puts it until the cart is released. Without this, the first
+    // cantilever beam tips into the gap while the player is still dragging
+    // the second one — the deck can never be built one beam at a time, and
+    // the pieces scatter and launch the cart. The freeze ends at release
+    // (or when the player leaves bridge mode); only the corners resting
+    // on solid ground stay nailed, so the finished bridge is anchored at
+    // both banks and live everywhere else.
+    if (state.mode === MODE_BRIDGE) {
+      for (const p of part.particles) p.pinned = true;
+      part.frozen = true;
+    }
     addEffect('dust', x2, y2, 3);
     return part;
+  }
+
+  /** End the bridge build phase: frozen beams go live, except the corners
+   * resting on solid ground, which stay nailed to the bank. A corner
+   * counts as resting when it sits over land (not the gap) within 12 px
+   * of its ground-rest height. */
+  function unfreezeBridge() {
+    for (const part of state.parts) {
+      if (!part.frozen || part.dead) continue;
+      for (const p of part.particles) {
+        const onLand = p.x < GAP.x1 || p.x > GAP.x2;
+        const restY = FIELD.groundY - p.r;
+        if (!(onLand && Math.abs(p.y - restY) <= 12)) p.pinned = false;
+      }
+      part.frozen = false;
+    }
   }
 
   /** Free placement for scripted scenes (title backdrop, screenshots): no scrap charged. */
@@ -140,13 +177,31 @@ export function createWorld(random) {
     return part;
   }
 
+  function distToSeg(x, y, ax, ay, bx, by) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy || 1;
+    let t = ((x - ax) * dx + (y - ay) * dy) / len2;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return Math.hypot(x - (ax + dx * t), y - (ay + dy * t));
+  }
+
   function eraseAt(x, y) {
+    // Nearest by any live edge or corner, not by centre: a 320 px beam's
+    // centre can be 160 px from where the player clicked on it.
     let best = null;
-    let bestD = 30;
+    let bestD = 26;
     for (const part of state.parts) {
       if (part.dead) continue;
-      const c = parts.centre(part);
-      const d = Math.hypot(c.x - x, c.y - y);
+      let d = Infinity;
+      for (const p of part.particles) {
+        if (p.dead) continue;
+        d = Math.min(d, Math.hypot(p.x - x, p.y - y) - p.r);
+      }
+      for (const c of part.constraints) {
+        if (c.dead) continue;
+        d = Math.min(d, distToSeg(x, y, c.a.x, c.a.y, c.b.x, c.b.y));
+      }
       if (d < bestD) { bestD = d; best = part; }
     }
     if (best) {
@@ -183,26 +238,31 @@ export function createWorld(random) {
 
   function buildDemoTower() {
     const x = DEMO.towerX;
-    const base = DEMO.towerBaseY;
     const made = [];
+    // Rows sit exactly on each other (46 px apart, shared welded corners)
+    // and the base row rests exactly on the ground (centre 571, not 577:
+    // a bottom particle at y=600 starts 6 px inside the ground and the
+    // first step kicks the whole tower). The rows are aligned, not
+    // staggered: a staggered row rests on the row below by capsule
+    // contact only, and the two meshes slide apart at ~35 px/s — the
+    // tower crawled away with no player input at all. The capstone sits
+    // over one column so its corners weld instead of resting loose.
+    const rows = [571, 525, 479, 433];
+    const cols = [[-48, 0, 48], [-48, 0, 48], [-48, 0], [-48, 0]];
     for (let level = 0; level < 4; level += 1) {
-      const y = base - 23 - level * 46;
-      const w = level < 2 ? 3 : 2;
-      for (let i = 0; i < w; i += 1) {
-        const bx = x + (i - (w - 1) / 2) * 48;
+      const y = rows[level];
+      for (const off of cols[level]) {
+        const bx = x + off;
         const b = parts.block(bx, y, MAT_STONE);
         state.parts.push(b);
         made.push(b);
-      }
-      if (level === 1) {
-        const beam = parts.beam(x - 60, y - 24, x + 60, y - 24, MAT_WOOD);
-        state.parts.push(beam);
-        made.push(beam);
+        b.home = { x: bx, y };
       }
     }
-    const top = parts.ball(x, base - 4 * 46 - 30);
+    const top = parts.block(x, 387, MAT_STONE);
     state.parts.push(top);
     made.push(top);
+    top.home = { x, y: 387 };
     state.demoTower = made;
   }
 
@@ -213,14 +273,18 @@ export function createWorld(random) {
     clearParts();
     state.mode = MODE_FREE;
     // A stone pyramid on the right plateau: two, two, one, then a ball.
-    freePlace(TOOL_STONE, 1000, 577);
-    freePlace(TOOL_STONE, 1048, 577);
-    freePlace(TOOL_STONE, 1000, 531);
-    freePlace(TOOL_STONE, 1048, 531);
-    freePlace(TOOL_STONE, 1024, 485);
-    freePlace(TOOL_BALL, 1024, 446);
+    // Base row at 571 so its bottom particles rest exactly on the ground
+    // instead of starting 6 px inside it.
+    freePlace(TOOL_STONE, 1000, 571);
+    freePlace(TOOL_STONE, 1048, 571);
+    freePlace(TOOL_STONE, 1000, 525);
+    freePlace(TOOL_STONE, 1048, 525);
+    freePlace(TOOL_STONE, 1024, 479);
+    // A block capstone, not a ball: a ball on the flat top gets shaken
+    // off by the stack's own settling and rolls away on its own.
+    freePlace(TOOL_STONE, 1024, 433);
     // A finished bridge across the gap, cart waiting at its foot.
-    freeBeam(440, 600, 590, 566, MAT_WOOD);
+    freeBeam(440, 594, 590, 566, MAT_WOOD);
     freeBeam(590, 566, 700, 566, MAT_STEEL);
     freeBeam(700, 566, 810, 588, MAT_WOOD);
     freePlace(TOOL_WHEEL, 350, 574);
@@ -244,6 +308,9 @@ export function createWorld(random) {
   function setMode(mode) {
     // Switching modes keeps what the player built: only the demolition
     // level clears the yard, because its tower is the level itself.
+    // Leaving bridge mode ends the build phase, so a half-built deck goes
+    // live (still nailed at the banks) instead of staying frozen forever.
+    if (mode !== MODE_BRIDGE) unfreezeBridge();
     if (mode === MODE_DEMO) {
       clearParts();
       buildDemoTower();
@@ -271,10 +338,12 @@ export function createWorld(random) {
 
   function releaseCart() {
     if (state.mode !== MODE_BRIDGE || state.cartReleased) return;
+    unfreezeBridge();
     state.cart = parts.ball(CART.startX, CART.startY);
     state.cart.kind = 'cart';
     state.parts.push(state.cart);
     state.cartReleased = true;
+    state.cartStall = 0;
     say('Cart rolling…');
   }
 
@@ -314,12 +383,31 @@ export function createWorld(random) {
         say('The cart fell in the gap — strengthen the bridge and try again.');
       }
     } else if (state.mode === MODE_TOWER) {
-      let top = FIELD.height;
+      // A tower is at least three slow, substantial parts up past the
+      // line — not one particle of flying rubble, and not one ball held
+      // up by the grab tool. A part counts when it has a body (two or
+      // more particles, so balls and wheels never count), a particle past
+      // the line, its centre up in the tower's zone, and it is moving
+      // slower than a walking pace.
+      let count = 0;
       for (const part of state.parts) {
-        if (part.dead) continue;
-        for (const p of part.particles) if (!p.dead && p.y < top) top = p.y;
+        if (part.dead || part.particles.length < 2) continue;
+        const c = parts.centre(part);
+        if (c.y >= TOWER.flagY + 140) continue;
+        let above = false;
+        let vx = 0;
+        let vy = 0;
+        let n = 0;
+        for (const p of part.particles) {
+          if (p.dead) continue;
+          if (p.y < TOWER.flagY) above = true;
+          vx += (p.x - p.ox) / STEP;
+          vy += (p.y - p.oy) / STEP;
+          n += 1;
+        }
+        if (above && n > 0 && Math.hypot(vx / n, vy / n) < 500) count += 1;
       }
-      if (top < TOWER.flagY) {
+      if (count >= 3) {
         state.towerHold += STEP;
         if (state.towerHold >= TOWER.holdSeconds) {
           awardStars('tower', state.built < 14 ? 3 : state.built < 22 ? 2 : 1, 'TOWER STANDING! ★');
@@ -328,15 +416,19 @@ export function createWorld(random) {
         state.towerHold = 0;
       }
     } else if (state.mode === MODE_DEMO) {
+      // Standing means still where it was built: within 40 px of its
+      // home spot. The old rule (centre above a height) counted a
+      // half-collapsed tower as standing and could even fire at rest.
       let standing = 0;
       let total = 0;
       for (const part of state.demoTower) {
         if (part.dead) continue;
         total += 1;
         const c = parts.centre(part);
-        if (c.y < FIELD.groundY - 120) standing += 1;
+        const h = part.home || c;
+        if (Math.hypot(c.x - h.x, c.y - h.y) < 40) standing += 1;
       }
-      if (total > 0 && standing <= Math.ceil(total * 0.2) && state.demoBalls < DEMO.balls) {
+      if (total > 0 && standing <= 2 && state.demoBalls < DEMO.balls) {
         awardStars('demo', state.demoBalls === 2 ? 3 : state.demoBalls === 1 ? 2 : 1, 'TOWER DOWN! ★');
       }
     }
@@ -345,11 +437,32 @@ export function createWorld(random) {
   function step() {
     state.elapsed += STEP;
     const flags = engine.step();
-    // The cart drives itself: a gentle nudge each step, so it rolls across
-    // a bridge that holds and falls into the gap on one that does not.
+    // The cart drives itself. The motor is strong and speed-capped: a
+    // gentle nudge (0.05) used to lose to the beam-end capsule, whose
+    // reflection ground the cart's speed from 148 px/s to 3 px/s in a few
+    // steps and left it parked 30 px short of the lip forever. The motor
+    // must out-push the capsule's leftward shove while the cart climbs
+    // the lip, so it pushes hard (0.3 px/step) but only up to a 250 px/s
+    // cruise — fast enough to roll, slow enough to stay on the deck.
     if (state.mode === MODE_BRIDGE && state.cart && !state.cart.dead) {
       const p = state.cart.particles[0];
-      if (!p.dead) p.ox -= 0.05;
+      if (!p.dead) {
+        const vx = (p.x - p.ox) / STEP;
+        if (vx < 250) p.ox -= 0.3;
+        // Climb assist: a beam's blunt end is a 7 px lip, and if the cart
+        // ever does stall against something for half a second, give it
+        // one hop high enough to clear the lip, then let it roll on.
+        const vy = (p.y - p.oy) / STEP;
+        if (vx < 20 && Math.abs(vy) < 60) {
+          state.cartStall += STEP;
+          if (state.cartStall > 0.5) {
+            p.oy -= 3.0;
+            state.cartStall = 0;
+          }
+        } else {
+          state.cartStall = 0;
+        }
+      }
     }
     if (flags & EVENT_BREAK) {
       for (const b of engine.events.breaks) {

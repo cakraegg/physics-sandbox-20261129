@@ -6,8 +6,8 @@
 // the loop, so a press between two frames is never lost or counted twice.
 
 import { FIELD } from './config.js';
-import { hitToolbar, hitTopBar } from './render.js';
-import { TOOL_BALL, TOOL_BLAST, TOOL_ERASE, TOOL_GRAB, TOOL_ROPE, TOOL_STEEL, TOOL_STONE, TOOL_TNT, TOOL_WHEEL, TOOL_WOOD } from './world.js';
+import { hitToolbar, hitTopBar, SCREEN_PLAY } from './render.js';
+import { COST, TOOL_BALL, TOOL_BLAST, TOOL_ERASE, TOOL_GRAB, TOOL_ROPE, TOOL_STEEL, TOOL_STONE, TOOL_TNT, TOOL_WHEEL, TOOL_WOOD } from './world.js';
 
 export const ACTION_CONFIRM = 1;
 export const ACTION_PAUSE = 2;
@@ -18,7 +18,9 @@ const KEYS = {
   Digit9: TOOL_ERASE, Digit0: TOOL_BLAST,
 };
 
-export function createInput(canvas, world) {
+/** getScreen reports the current screen, so a click on the title or
+ * complete panel starts the game instead of placing a beam behind it. */
+export function createInput(canvas, world, getScreen) {
   let actions = 0;
   let dragStart = null;
   let dragNow = null;
@@ -60,6 +62,12 @@ export function createInput(canvas, world) {
     const p = toField(event);
     pointer = p;
     down = true;
+    // Off the play screen, any click is "start" — the title says so, and
+    // a drag begun behind the panel used to spend scrap on a hidden beam.
+    if (!getScreen || getScreen() !== SCREEN_PLAY) {
+      actions |= ACTION_CONFIRM;
+      return;
+    }
     const top = hitTopBar(p.x, p.y);
     if (top && top.mode) { world.setMode(top.mode); return; }
     if (top) return;
@@ -115,10 +123,10 @@ export function createInput(canvas, world) {
       if (len >= 40) {
         const tool = world.state.tool;
         if (tool === TOOL_ROPE) {
-          if (world.state.scrap >= 8) {
+          if (world.state.scrap >= COST[TOOL_ROPE]) {
             const part = world.parts.rope(dragStart.x, dragStart.y, dragNow.x, dragNow.y);
             world.state.parts.push(part);
-            world.state.scrap -= 8;
+            world.state.scrap -= COST[TOOL_ROPE];
             world.state.built += 1;
           }
         } else {
